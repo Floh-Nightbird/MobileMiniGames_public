@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#1c1440">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Spiel</title>
+  <style>html,body{margin:0;background:#1c1440;color:#fff6e0;font:18px system-ui}#lade{position:fixed;inset:0;display:grid;place-items:center;padding:2em;text-align:center}</style>
+</head>
+<body>
+  <div id="lade">Lädt …</div>
+  <script type="module">
+    const say = (t) => { document.getElementById('lade').textContent = t; };
+    const given = /[#&]k=([\w-]{22})/.exec(location.hash)?.[1];
+    let key = given;
+    try { key ??= localStorage.getItem('spiel-k'); } catch { /* privater Modus */ }
+    const bytes = (s) => Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0));
+    (async () => {
+      if (!key) return say('Dieses Spiel ist privat. Öffne es über den Einladungslink oder QR-Code vom Host.');
+      let game;
+      try {
+        const r = await fetch('./game.bin', { cache: 'no-cache' });
+        if (!r.ok) throw new Error('laden');
+        const data = new Uint8Array(await r.arrayBuffer());
+        const k = await crypto.subtle.importKey('raw', bytes(key), 'AES-GCM', false, ['decrypt']);
+        let plain;
+        try { plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.subarray(0, 12) }, k, data.subarray(12)); }
+        catch { try { localStorage.removeItem('spiel-k'); } catch { /* egal */ } return say('Dieser Link gilt nicht mehr. Lass dir vom Host einen neuen geben.'); }
+        game = JSON.parse(await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
+      } catch { return say('Das Spiel lässt sich nicht laden. Prüfe dein Internet und lade die Seite neu.'); }
+      try { localStorage.setItem('spiel-k', key); } catch { /* egal */ }
+      globalThis.spielLink = `${location.origin}${location.pathname}#k=${key}`;
+      const css = document.createElement('style'); css.textContent = game.css; document.head.append(css);
+      document.body.innerHTML = game.body;
+      const url = URL.createObjectURL(new Blob([game.js], { type: 'text/javascript' }));
+      await import(url);
+      URL.revokeObjectURL(url);
+    })();
+  </script>
+</body>
+</html>
